@@ -35,7 +35,7 @@ class DesignTests(unittest.TestCase):
 
     def test_v1_the_selection_threshold_is_corrected_for_the_number_of_tests(self):
         self.assertAlmostEqual(rollover.bonferroni_z(1), 1.96, places=2)
-        self.assertTrue(3.1 < rollover.bonferroni_z(76) < 3.3)  # 19 instruments x 4 window hours
+        self.assertTrue(3.3 < rollover.bonferroni_z(76) < 3.5)  # 19 instruments x 4 window hours: z = 3.40
         rows = synthetic_days(60, drift_at={21: 3.0, 22: 3.0})
         report = rollover.run_experiment(self.reg, rows, NOW, label="test")
         sheet = self.reg.hypothesis(report["hypothesis_id"])["sheet"]
@@ -78,8 +78,9 @@ class DesignTests(unittest.TestCase):
         rows = synthetic_days(60, drift_at={21: 3.0, 22: 3.0})
         report = rollover.run_experiment(self.reg, rows, NOW, label="test")
         self.assertTrue(rollover.replay(self.reg, rows, report["final_run_id"])["identical"])
-        changed = [dict(r) for r in rows]
-        changed[-1]["last_bid"] += 0.01
+        last_day = rows[-1]["hour"][:10]  # every hour of the last sealed day, so the traded hours are among them
+        changed = [{**r, "last_bid": r["last_bid"] - 0.001, "last_ask": r["last_ask"] - 0.001}
+                   if r["hour"].startswith(last_day) else dict(r) for r in rows]
         self.assertFalse(rollover.replay(self.reg, changed, report["final_run_id"])["identical"])
 
 
