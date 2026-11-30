@@ -58,6 +58,9 @@ class FakeMt5:
 
     COPY_TICKS_ALL = 1
 
+    def symbol_info_tick(self, symbol):
+        return None  # read-only: the fake terminal has no live tick unless a test gives one (clock check skipped)
+
     def copy_ticks_from(self, symbol, start, count, flags):
         return ()  # no tick in the fake terminal unless a test adds some
 
