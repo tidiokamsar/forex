@@ -74,6 +74,19 @@ class DesignTests(unittest.TestCase):
         self.assertEqual(second["study_period"][1], end)    # study = everything the first run had
         self.assertIsNone(rollover.maybe_reevaluate(self.reg, enough, NOW, expected=("EURUSD",)))
 
+    def test_v6_the_sheet_states_what_was_already_seen_and_the_report_says_what_was_found(self):
+        base = synthetic_days(135)
+        first = rollover.maybe_reevaluate(self.reg, base, NOW, expected=("EURUSD",))
+        self.assertEqual(first["finding"], "AUCUNE_HEURE_RETENUE")  # no hour passed the selection: nothing was traded
+        self.assertFalse(first["conclusive"])
+        self.assertEqual(self.reg.hypothesis(first["hypothesis_id"])["sheet"]["prior_exposure"], "aucune")
+        enough = synthetic_days(135 + rollover.OUT_OF_SAMPLE_DAYS + 5)
+        second = rollover.maybe_reevaluate(self.reg, enough, NOW, expected=("EURUSD",))
+        exposure = self.reg.hypothesis(second["hypothesis_id"])["sheet"]["prior_exposure"]
+        self.assertIn(f"fiche n° {first['hypothesis_id']}", exposure)  # the earlier look is written in the sheet
+        strong = rollover.run_experiment(self.reg, synthetic_days(60, drift_at={21: 3.0, 22: 3.0}), NOW, label="fort")
+        self.assertEqual(strong["finding"], "HEURES_RETENUES_GAGNANTES")
+
     def test_v5_a_run_of_the_second_design_replays_identically(self):
         rows = synthetic_days(60, drift_at={21: 3.0, 22: 3.0})
         report = rollover.run_experiment(self.reg, rows, NOW, label="test")

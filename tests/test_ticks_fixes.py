@@ -62,6 +62,34 @@ class SealTimingTests(StoreCase):
         self.assertEqual(self.store.complement("EURUSD", "2026-11-18", "MetaQuotes-Demo")["rows"], 0)  # idempotent
 
 
+class PurgedDayTests(StoreCase):
+    FAR = "2027-03-01 00:00"  # long after the 14-day retention
+
+    def test_l6_gaps_and_costs_read_the_sealed_files_once_the_database_is_purged(self):
+        rows = every_minute("2026-11-18 00:00", 24 * 60, spread_pips=0.4)
+        for start in range(0, len(rows), 700):
+            self.store.record(payload("EURUSD", rows[start:start + 700]), ms("2026-11-18 23:59"))
+        self.store.seal("EURUSD", "2026-11-18", "MetaQuotes-Demo", "test")
+        self.store.purge(ms(self.FAR), force=True)
+        self.assertEqual(self.store.ticks("EURUSD", "2026-11-18"), [])  # gone from the database
+        self.assertEqual(self.store.gaps("EURUSD", "2026-11-18"), [])  # no false hole: the sealed file is read
+        self.assertEqual(self.store.costs("EURUSD", ["2026-11-18"])["by_hour_utc"][10]["samples"], 60)
+
+    def test_l7_a_complement_never_destroys_hours_of_a_partly_purged_day(self):
+        self.store.record(payload("EURUSD", every_minute("2026-11-18 10:00", 30)), ms("2026-11-18 11:00"))
+        self.store.seal("EURUSD", "2026-11-18", "MetaQuotes-Demo", "test")
+        self.store.record(payload("EURUSD", every_minute("2026-11-18 10:30", 30)), ms("2026-11-18 11:05"))
+        with self.store._connect() as db:  # the early ticks have left the database, the late ones are still there
+            db.execute("DELETE FROM ticks WHERE symbol = 'EURUSD' AND t < ?", (ms("2026-11-18 10:30"),))
+        added = self.store.complement("EURUSD", "2026-11-18", "MetaQuotes-Demo")
+        self.assertEqual(added["rows"], 30)
+        hours = [h for h in self.store.hours("EURUSD") if h["hour"].startswith("2026-11-18T10")]
+        self.assertEqual(hours[0]["ticks"], 60)  # rebuilt from the files and the database together
+        self.store.purge(ms(self.FAR), force=True)
+        self.assertEqual(self.store.complement("EURUSD", "2026-11-18", "MetaQuotes-Demo")["rows"], 0)
+        self.assertEqual(len([h for h in self.store.hours("EURUSD") if h["hour"].startswith("2026-11-18")]), 1)
+
+
 class MetalSessionTests(StoreCase):
     def _day(self, symbol, day, skip):
         rows = every_minute(f"{day} 00:00", 24 * 60, skip=skip)

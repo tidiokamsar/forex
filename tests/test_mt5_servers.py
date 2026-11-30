@@ -33,19 +33,32 @@ class ConfigTests(unittest.TestCase):
 
 
 class ClockTests(unittest.TestCase):
-    def fake(self, offset_hours):
+    def fake(self, offset_hours, live=True):
+        """A terminal whose EURUSD tick is ``offset_hours`` ahead of UTC; ``live``: its time advances at each read."""
+
         fake = FakeMt5(server="MetaQuotes-Demo")
-        now = datetime.now(UTC)
-        raw = int(now.timestamp() + offset_hours * 3600)
-        fake.symbol_info_tick = lambda symbol: SimpleNamespace(bid=1.1, ask=1.1001, time=raw)
+        state = {"raw": int(datetime.now(UTC).timestamp() + offset_hours * 3600)}
+
+        def tick(symbol):
+            if live:
+                state["raw"] += 1
+            return SimpleNamespace(bid=1.1, ask=1.1001, time=state["raw"], time_msc=state["raw"] * 1000)
+
+        fake.symbol_info_tick = tick
         return fake
+
+    def test_s5_an_old_tick_that_looks_like_another_zone_is_not_a_clock_error(self):
+        expected = ZoneInfo("Europe/Athens").utcoffset(datetime.now(UTC).replace(tzinfo=None)).total_seconds() / 3600
+        # market closed for an hour: the last tick is 60 minutes old and does not move; no refusal, no check
+        with Mt5DemoFeed(module=self.fake(expected - 1, live=False), pause=lambda s: None) as feed:
+            self.assertFalse(feed.account["clock_checked"])
 
     def test_s2_a_server_clock_that_does_not_match_the_configured_zone_is_refused(self):
         expected = ZoneInfo("Europe/Athens").utcoffset(datetime.now(UTC).replace(tzinfo=None)).total_seconds() / 3600
-        with Mt5DemoFeed(module=self.fake(expected)) as feed:
+        with Mt5DemoFeed(module=self.fake(expected), pause=lambda s: None) as feed:
             self.assertTrue(feed.account["clock_checked"])
-        with self.assertRaises(Mt5DemoError):
-            Mt5DemoFeed(module=self.fake(expected + 1)).connect()
+        with self.assertRaises(Mt5DemoError):  # a live tick (its time advances) in another zone: refused
+            Mt5DemoFeed(module=self.fake(expected + 1), pause=lambda s: None).connect()
 
     def test_s3_a_closed_market_skips_the_clock_check_without_refusing(self):
         fake = FakeMt5(server="MetaQuotes-Demo")
