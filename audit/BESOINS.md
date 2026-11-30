@@ -19,3 +19,15 @@
 - un fichier signé par une clé que le propriétaire est seul à détenir.
 
 **Ce qu'il faut :** votre choix entre ces deux options.
+
+## B-003 - Installateur MT5 de City Traders Imperium
+
+**État :** ouvert, bloque la bascule de D-020.
+
+**Pourquoi :** le terminal MT5 installé sur le serveur vient de MetaQuotes et ne connaît pas le serveur `citytradersimperium-real`. Sa liste de serveurs n'a aucune entrée City Traders, et aucune tentative de connexion n'est partie pour le compte 2315498.
+
+**Ce qu'il faut :**
+- le lien de téléchargement MT5 affiché dans l'espace client (menu « Downloads » chez City Traders Imperium, ou « Téléchargements de la plateforme » chez Switch Markets) ;
+- l'accord du propriétaire pour télécharger ce fichier et l'installer sur le serveur.
+
+**À faire aussi par le propriétaire :** changer le mot de passe du portail Switch Markets et celui du compte MT5 2315498, tous deux exposés dans la conversation du 30-11.

@@ -1,25 +1,25 @@
-# ÉTAT - mis à jour le 16-11-2026 vers 10:30 UTC
+# ÉTAT - mis à jour le 30-11-2026 vers 08:30 UTC
 
 ## Lots
 
 | Lot | État | Preuve | Prochaine action |
 |---|---|---|---|
 | 0 | FERMÉ | `audit/RAPPORT_LOT0.md` | - |
-| 1 | Fenêtre de 5 jours en cours (16 au 20-11) | `audit/RAPPORT_LOT1.md` | Samedi 21-11 après 01:00 UTC : `astra ticks gaps`, `verify` et `costs`, puis vérification par un agent distinct |
-| 4 | **FERMÉ**, avec une réserve | `audit/lot4/VERIFICATION_2.md`, `audit/lot4/preuves/production.txt` | Réserve : fermer une vraie position par l'arrêt d'urgence, au LOT 5 |
-| 2 | **FERMÉ** à la 3e tentative (16ad0e3). Compteur global : 19 390 essais antérieurs | `audit/lot2/VERIFICATION_3.md` | Réserves : `run_backtest` gardé par ses appelants ; 19 tests en quarantaine (D-014) à reprendre au rebranchement des commandes |
-| 3 | Code déployé (295dc35), suite serveur 1 415 tests OK. Rattrapage de 180 jours d'historique de ticks en cours, une paire et un jour par tour (environ 14 h) | `/root/lot3-suite.log` | À la fin du rattrapage (`hours_backfill.done` dans l'état du pont) : `astra rollover`, preuves, vérification par un agent distinct. La réévaluation à 6 mois tourne seule chaque jour dans le worker |
-| 5 | Non commencé | - | Passerelle par positions cibles, rapprochement des deals (défaut H du LOT 0), 10 pannes simulées, ordres de test minimaux, levée de la réserve du LOT 4 |
-| 6 à 9 | Non commencés | - | Selon l'ordre de marche du mandat |
+| 1 | Corrections codées et testées, non déployées (289e74d) : scellement après passage du flux, complément d'un jour scellé trop tôt, pause des métaux, lecture des fichiers scellés après purge | `tests/test_ticks_fixes.py`, D-019 | Après déploiement : `astra ticks complement` sur les 17, 18, 25 et 29-11 ; preuves sur 5 jours (23 au 27-11) dans `audit/lot1/preuves/` ; vérification par un agent distinct |
+| 2 | FERMÉ (16ad0e3) | `audit/lot2/VERIFICATION_3.md` | 19 tests en quarantaine (D-014) à reprendre |
+| 3 | Premier test INVALIDE (fiche n° 1 close en ABANDONNEE le 30-11). Second design codé et testé, non déployé | `tests/test_rollover_v2.py`, D-019 | Vérification indépendante en cours (`audit/lot3/VERIFICATION.md`). Au déploiement, le worker lance seul la fiche « univers complet » ; relever son résultat dans le registre |
+| 4 | FERMÉ, avec une réserve | `audit/lot4/VERIFICATION_2.md` | Fermer une vraie position par l'arrêt d'urgence, au LOT 5 |
+| 5 à 9 | Non commencés | - | Selon l'ordre de marche du mandat |
 
 ## Production
 
-- **Release :** 295dc35 pour tous les services, pont compris (redémarré le 16-11 vers 10:20 UTC ; le curseur des ticks évite tout trou).
-- **Trading :** le DEMO est actif depuis le 16-11 à 10:08 UTC (D-015). La suspension jusqu'au LOT 5 a été levée par le propriétaire (D-016). Chaque entrée passe par les limites du LOT 4.
-- **Limites :** `/etc/astra-risk/mt5-risk.json`, empreinte SHA-256 `e5f5635f...`.
-- **Veilleur :** `astra-mt5-emergency` est actif. Il décide à partir des fonds propres enregistrés par le pont, car il reçoit un `IPC timeout` du terminal.
-- **Recherche :** la boucle de 120 variantes est arrêtée et tout backtest sans fiche est refusé.
+- **Release :** 6bb0717 (serveur MT5 configurable). La release 289e74d est prête sur le serveur mais pas déployée ; sa suite passe (1 453 tests, 20 en quarantaine).
+- **Compte :** MetaQuotes-Demo (114765880). Le trading DEMO est actif depuis le 16-11 (D-015, D-016).
+- **Bascule City Traders Imperium (D-020) :** préparée, pas active. Le terminal MT5 du serveur ne connaît pas `citytradersimperium-real` (aucune entrée dans `servers.dat`, aucune tentative de connexion). Les drop-ins `zz-cti.conf.disabled` et le mot de passe saisi par le propriétaire (`/etc/astra/mt5-demo.cred.cti`) sont gardés. Voir BESOINS B-003.
+- **Jetons d'agent :** n° 7 et n° 8, valables jusqu'au 28-02-2027 (D-018).
+- **Résultat DEMO au 27-11 :** -2 131,68 USD depuis le 28-10 ; +308,83 USD depuis le 16-11. Fonds propres : 97 868,32 USD.
+- **Limites :** `/etc/astra-risk/mt5-risk.json` (0,1 % au stop). Le veilleur d'urgence est actif.
 
 ## Blocages
 
-Voir `BESOINS.md` : B-001 (compte démo chez un vrai courtier) et B-002 (séparation réelle des limites).
+Voir `BESOINS.md` : B-001 (compte démo chez un vrai courtier), B-002 (séparation des limites), B-003 (installateur MT5 de City Traders Imperium).
