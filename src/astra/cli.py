@@ -111,6 +111,9 @@ def build_parser() -> argparse.ArgumentParser:
     costs_cmd = ticks_actions.add_parser("costs", help="Spread médian et 90e centile par heure UTC, depuis les ticks")
     costs_cmd.add_argument("--days", required=True, help="jours UTC séparés par des virgules")
     ticks_actions.add_parser("verify", help="Rejoue les empreintes des jours scellés")
+    complement_cmd = ticks_actions.add_parser(
+        "complement", help="Jour scellé trop tôt : fichier complémentaire des ticks arrivés après, heures recalculées")
+    complement_cmd.add_argument("--day", required=True)
     rollover_cmd = commands.add_parser("rollover", help="LOT 3 : verdict rollover, expérience préenregistrée au registre")
     rollover_cmd.add_argument("--label", default="provisoire")
     study_cmd = commands.add_parser("study", help="Études de recherche en lecture seule (aucun ordre)")
@@ -641,6 +644,9 @@ def _run(args: argparse.Namespace) -> int:
                 _write_json(store.status(now_ms, args.server))
             elif args.ticks_action == "gaps":
                 _write_json({s: store.gaps(s, args.day, args.server, now_ms=now_ms) for s in INSTRUMENTS})
+            elif args.ticks_action == "complement":
+                _write_json([store.complement(s, args.day, args.server) for s in INSTRUMENTS
+                             if any(v["symbol"] == s and v["day"] == args.day for v in store.verify_seals())])
             elif args.ticks_action == "costs":
                 days = [d.strip() for d in args.days.split(",") if d.strip()]
                 _write_json({s: store.costs(s, days, args.server) for s in INSTRUMENTS})

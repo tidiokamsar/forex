@@ -48,6 +48,11 @@ TICK_DB_DAYS = 14             # PRESET: raw ticks kept in the database this long
 STALE_SECONDS = 5             # PRESET: a quote older than this while the market is open is stale
 GAP_SECONDS = 300             # PRESET: a silence longer than this while the market is open is a gap
 SEAL_DELAY = timedelta(hours=1)  # a UTC day is sealed one hour after it ends (late ticks still arrive)
+SEAL_FALLBACK = timedelta(days=7)  # ... and only once the stream passed the end of the day, or this long after it
+# Metals stop every day from 23:00 to 01:00 in the server clock (measured on 165 days of MetaQuotes-Demo history:
+# last tick 22:59:59, first tick 01:00:02, in summer and in winter), so also on Friday from 23:00 and Monday until 01:00.
+METALS = frozenset({"XAUUSD", "XAGUSD"})
+METAL_BREAK_MINUTES = (23 * 60, 60)  # from 23:00 to 01:00, server clock
 ROLLOVER_MINUTES = 30         # server clock: within this many minutes of midnight, a gap is labelled rollover
 PURGE_EVERY = timedelta(hours=1)
 CSV_HEADER = ("time_utc_ms", "bid", "ask", "flags")
@@ -74,6 +79,9 @@ CREATE TABLE IF NOT EXISTS account_facts (
     representative INTEGER NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
     PRIMARY KEY (server, company, margin_mode, currency));
 CREATE TABLE IF NOT EXISTS tick_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tick_seal_complements (
+    symbol TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, sha256 TEXT NOT NULL, rows INTEGER NOT NULL,
+    path TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (symbol, day, n));
 CREATE TABLE IF NOT EXISTS tick_hours (
     symbol TEXT NOT NULL, hour TEXT NOT NULL, first_bid REAL NOT NULL, first_ask REAL NOT NULL, last_bid REAL NOT NULL,
     last_ask REAL NOT NULL, median_spread_pips REAL NOT NULL, p90_spread_pips REAL NOT NULL, ticks INTEGER NOT NULL,
@@ -103,6 +111,19 @@ def market_open(utc_ms: int, zone: ZoneInfo) -> bool:
     """Forex on MetaQuotes-Demo: open from Monday 00:00 to Friday 23:59 in the server's clock."""
 
     return _server_wall(utc_ms, zone).weekday() < 5
+
+
+def instrument_open(symbol: str | None, utc_ms: int, zone: ZoneInfo) -> bool:
+    """Whether ``symbol`` is quoted at that instant: the forex week, minus the daily break of the metals."""
+
+    wall = _server_wall(utc_ms, zone)
+    if wall.weekday() >= 5:
+        return False
+    if symbol in METALS:
+        minutes = wall.hour * 60 + wall.minute
+        if minutes >= METAL_BREAK_MINUTES[0] or minutes < METAL_BREAK_MINUTES[1]:
+            return False
+    return True
 
 
 def _near_rollover(utc_ms: int, zone: ZoneInfo) -> bool:
@@ -360,14 +381,70 @@ class TickStore:
         with self._connect() as db:
             sealed = {(r[0], r[1]) for r in db.execute("SELECT symbol, day FROM tick_seals")}
             days = {(r[0], r[1]) for r in db.execute(
-                "SELECT DISTINCT symbol, day FROM (SELECT symbol, strftime('%Y-%m-%d', first_t / 1000, 'unixepoch') AS day "
-                "FROM tick_batches WHERE first_t IS NOT NULL)")}
+                "SELECT symbol, strftime('%Y-%m-%d', first_t / 1000, 'unixepoch') FROM tick_batches WHERE first_t IS NOT NULL "
+                "UNION SELECT symbol, strftime('%Y-%m-%d', last_t / 1000, 'unixepoch') FROM tick_batches "
+                "WHERE last_t IS NOT NULL")}
+            reached = dict(db.execute("SELECT symbol, max(last_t) FROM tick_batches GROUP BY symbol").fetchall())
         count = 0
         for symbol, day in sorted(days - sealed):
-            if day <= limit_day:
+            if day > limit_day:
+                continue
+            day_end = _day_bounds(day)[1]
+            # A bridge catching up after an outage sends an old day long after it ended: the day is complete only
+            # when a tick after its end has arrived for that instrument (ticks come in time order), or after a week.
+            passed = (reached.get(symbol) or 0) >= day_end
+            if passed or now_ms - day_end >= SEAL_FALLBACK.total_seconds() * 1000:
                 self.seal(symbol, day, server, bridge_version)
                 count += 1
         return count
+
+    @staticmethod
+    def _read_rows(path: str | Path) -> list[tuple[int, float, float, int]]:
+        lines = gzip.decompress(Path(path).read_bytes()).decode("ascii").splitlines()[1:]
+        out = []
+        for line in lines:
+            t, bid, ask, flags = line.split(",")
+            out.append((int(t), float(bid), float(ask), int(flags)))
+        return out
+
+    def complement(self, symbol: str, day: str, server: str, now: datetime | None = None) -> dict[str, Any]:
+        """Ticks of a sealed day that arrived after its seal (a day sealed too early) go to an additional file with
+        its own SHA-256. The original file is never rewritten. The hourly summaries of that day, which are derived
+        data, are rebuilt from every tick."""
+
+        with self._connect() as db:
+            seal = db.execute("SELECT path FROM tick_seals WHERE symbol = ? AND day = ?", (symbol, day)).fetchone()
+            previous = db.execute("SELECT n, path FROM tick_seal_complements WHERE symbol = ? AND day = ? ORDER BY n",
+                                  (symbol, day)).fetchall()
+        if seal is None:
+            raise TickError(f"{symbol} {day} : jour non scellé")
+        known = set(self._read_rows(seal[0]))
+        for _, path in previous:
+            known |= set(self._read_rows(path))
+        extra = sorted(set(self.ticks(symbol, day)) - known)
+        if not extra:
+            return {"symbol": symbol, "day": day, "rows": 0}
+        content = _canonical_csv(extra)
+        digest = hashlib.sha256(content).hexdigest()
+        number = len(previous) + 1
+        target = Path(seal[0]).with_name(f"{day}.complement-{number}.csv.gz")
+        buffer = io.BytesIO()
+        with gzip.GzipFile(filename="", mode="wb", fileobj=buffer, mtime=0) as packed:
+            packed.write(content)
+        temporary = target.with_suffix(".tmp")
+        temporary.write_bytes(buffer.getvalue())
+        temporary.replace(target)
+        from .rollover import hourly_from_ticks
+
+        hourly = hourly_from_ticks(symbol, [(0, t, bid, ask, flags) for t, bid, ask, flags in self.ticks(symbol, day)])
+        with self._connect() as db:
+            db.execute("INSERT INTO tick_seal_complements VALUES (?,?,?,?,?,?,?)",
+                       (symbol, day, number, digest, len(extra), str(target), (now or datetime.now(UTC)).isoformat()))
+            db.execute("DELETE FROM tick_hours WHERE symbol = ? AND hour LIKE ?", (symbol, f"{day}%"))
+        for start in range(0, len(hourly), MAX_HOUR_ROWS):
+            self.record_hours({"server": server, "rows": hourly[start:start + MAX_HOUR_ROWS]})
+        return {"symbol": symbol, "day": day, "rows": len(extra), "sha256": digest, "path": str(target),
+                "hours_rebuilt": len(hourly)}
 
     def verify_seals(self) -> list[dict[str, Any]]:
         """Replay: recompute each sealed day from its file and from the database, compare with the recorded hash."""
@@ -381,8 +458,23 @@ class TickStore:
             except OSError:
                 file_digest = None
             db_digest, db_rows = self.fingerprint(symbol, day)
-            out.append({"symbol": symbol, "day": day, "sha256": digest, "file_ok": file_digest == digest,
-                        "database_ok": db_digest == digest if db_rows else None, "rows": rows})
+            with self._connect() as db:
+                extras = [r[0] for r in db.execute("SELECT path FROM tick_seal_complements WHERE symbol = ? AND day = ? "
+                                                   "ORDER BY n", (symbol, day))]
+            expected = digest
+            if extras:  # the files together (original, then complements) must give the ticks in the database
+                try:
+                    merged = set(self._read_rows(path))
+                    for extra in extras:
+                        merged |= set(self._read_rows(extra))
+                    expected = hashlib.sha256(_canonical_csv(sorted(merged))).hexdigest()
+                except OSError:
+                    expected = None
+            entry = {"symbol": symbol, "day": day, "sha256": digest, "file_ok": file_digest == digest,
+                     "database_ok": db_digest == expected if db_rows else None, "rows": rows}
+            if extras:
+                entry["complements"] = len(extras)
+            out.append(entry)
         return out
 
     # -- quality: gaps, freshness, clock -------------------------------------------------------------------------
@@ -401,9 +493,10 @@ class TickStore:
         for before, after in itertools.pairwise(times):
             if after - before <= GAP_SECONDS * 1000:
                 continue
-            open_seconds = sum(60 for m in range(before, after, 60_000) if market_open(m, zone))
-            if open_seconds <= GAP_SECONDS:
-                label = "week-end"  # the silence is (almost) all inside the market's closure
+            minutes = range(before, after, 60_000)
+            open_seconds = sum(60 for m in minutes if instrument_open(symbol, m, zone))
+            if open_seconds <= GAP_SECONDS:  # the silence is (almost) all inside the instrument's closure
+                label = "week-end" if any(not market_open(m, zone) for m in minutes) else "pause_quotidienne"
             elif _near_rollover(before, zone) or _near_rollover(after, zone):
                 label = "rollover"
             else:
@@ -431,7 +524,8 @@ class TickStore:
         for symbol in INSTRUMENTS:
             age = None if last.get(symbol) is None else round((now_ms - last[symbol]) / 1000, 1)
             instruments.append({"symbol": symbol, "last_tick_age_s": age, "ticks_today": counts.get(symbol, 0),
-                                "stale": bool(open_now and (age is None or age > STALE_SECONDS))})
+                                "stale": bool(instrument_open(symbol, now_ms, zone)
+                                              and (age is None or age > STALE_SECONDS))})
         size = sum(p.stat().st_size for p in self.path.parent.glob(self.path.name + "*") if p.is_file())
         return {"day": today, "market_open": open_now, "stale_after_s": STALE_SECONDS, "instruments": instruments,
                 "rejected_today": dict(rejects),
