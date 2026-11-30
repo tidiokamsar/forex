@@ -307,6 +307,7 @@ class Worker:
         self._rollover_checked = today
         from . import rollover
         from .evidence import EvidenceError, EvidenceRegistry
+        from .marketdata import INSTRUMENTS
         from .ticks import TickStore
 
         try:
@@ -314,7 +315,10 @@ class Worker:
             registry.initialize()
             store = TickStore.beside(self.database)
             store.initialize()
-            return rollover.maybe_reevaluate(registry, store.hours(), self.clock())
+            # Only days that are surely complete: not today nor yesterday (a day is sealed after the stream passed it).
+            cutoff = (self.clock() - timedelta(days=1)).strftime("%Y-%m-%dT00:00:00")
+            rows = [r for r in store.hours() if r["hour"] < cutoff]
+            return rollover.maybe_reevaluate(registry, rows, self.clock(), expected=tuple(INSTRUMENTS))
         except (EvidenceError, OSError, ValueError) as exc:
             LOG.warning("réévaluation du rollover impossible : %s", exc)
             return None

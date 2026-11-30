@@ -289,6 +289,13 @@ class EvidenceRegistry:
             out.update(abandon=abandon, metric_value=value)
         return out
 
+    def run_hypothesis(self, run_id: int) -> int:
+        with self._connect() as db:
+            row = db.execute("SELECT hypothesis_id FROM ev_runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise EvidenceError(f"exécution {run_id} inconnue")
+        return int(row["hypothesis_id"])
+
     def recorded_sha(self, run_id: int) -> str:
         with self._connect() as db:
             row = db.execute("SELECT result_sha256 FROM ev_runs WHERE id = ?", (run_id,)).fetchone()

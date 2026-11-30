@@ -116,6 +116,14 @@ def build_parser() -> argparse.ArgumentParser:
     complement_cmd.add_argument("--day", required=True)
     rollover_cmd = commands.add_parser("rollover", help="LOT 3 : verdict rollover, expérience préenregistrée au registre")
     rollover_cmd.add_argument("--label", default="provisoire")
+    rollover_cmd.add_argument("--until", help="n'utiliser que les heures avant cette date (AAAA-MM-JJ)")
+    evidence_cmd = commands.add_parser("evidence", help="Registre des preuves : hypothèses, clôture, compteur d'essais")
+    evidence_actions = evidence_cmd.add_subparsers(dest="evidence_action", required=True)
+    evidence_actions.add_parser("list", help="Hypothèses enregistrées et compteur global d'essais")
+    evidence_close = evidence_actions.add_parser("close", help="Clore une hypothèse (ses résultats sont conservés)")
+    evidence_close.add_argument("--id", type=int, required=True)
+    evidence_close.add_argument("--status", required=True, choices=("REJETEE", "ABANDONNEE", "RETENUE"))
+    evidence_close.add_argument("--reason", required=True)
     study_cmd = commands.add_parser("study", help="Études de recherche en lecture seule (aucun ordre)")
     study_actions = study_cmd.add_subparsers(dest="study_action", required=True)
     study_actions.add_parser("spreads", help="Écart réel par heure (cotations du pont) et effet horaire avec ces écarts")
@@ -663,7 +671,31 @@ def _run(args: argparse.Namespace) -> int:
             registry.initialize()
             store = TickStore.beside(config.database_path)
             store.initialize()
-            _write_json(rollover.run_experiment(registry, store.hours(), datetime.now(UTC), label=args.label))
+            rows = [r for r in store.hours() if not args.until or r["hour"] < args.until]
+            _write_json(rollover.run_experiment(registry, rows, datetime.now(UTC), label=args.label))
+            return 0
+
+        if args.command == "evidence":
+            from .evidence import EvidenceError, EvidenceRegistry
+
+            registry = EvidenceRegistry(config.database_path)
+            registry.initialize()
+            if args.evidence_action == "close":
+                try:
+                    registry.close(args.id, args.status, args.reason, datetime.now(UTC))
+                except EvidenceError as exc:
+                    _write_json({"status": "error", "reason": str(exc)})
+                    return 2
+            found = []
+            for number in range(1, 10_000):
+                try:
+                    h = registry.hypothesis(number)
+                except EvidenceError:
+                    break
+                found.append({"id": h["id"], "title": h["sheet"].get("title"), "status": h["status"],
+                              "closed_reason": h["closed_reason"], "variants": h["variants"],
+                              "final_accesses": h["final_accesses"], "registered_at": h["registered_at"]})
+            _write_json({"hypotheses": found, "trials": registry.trials()})
             return 0
 
         if args.command == "study":
