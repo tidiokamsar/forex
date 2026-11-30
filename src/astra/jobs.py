@@ -26,6 +26,9 @@ from .papertrade import LabStore, SimulationError, run_backtest
 
 LOG = logging.getLogger("astra.worker")
 JOB_KINDS = ("import_csv", "ingest_ecb", "ingest_massive", "backtest", "learn")
+# The rollover experiment is held: its design did not pass the independent verification (audit/lot3/VERIFICATION.md:
+# partial-data trigger, lost report, day counting, decision rule). Nothing opens a sealed period until it does.
+ROLLOVER_AUTO = False
 LEARN_INTERVAL = timedelta(hours=20)  # one learning run per pair and day at most
 ECB_INTERVAL = timedelta(hours=6)
 # The ECB publishes the day's reference rates in the afternoon (about 14:15 CET). From 14:00 UTC on a weekday, until the day's
@@ -301,6 +304,8 @@ class Worker:
     def maybe_reevaluate_rollover(self) -> dict[str, Any] | None:
         """LOT 3: once a day, run the six-month rollover sheet if six months of hourly bid/ask rows exist (once)."""
 
+        if not ROLLOVER_AUTO:
+            return None
         today = self.clock().date().isoformat()
         if getattr(self, "_rollover_checked", None) == today:
             return None

@@ -663,6 +663,10 @@ def _run(args: argparse.Namespace) -> int:
             return 0
 
         if args.command == "rollover":
+            # Held (audit/lot3/VERIFICATION.md): each call would register a sheet and open the same sealed days again.
+            _write_json({"status": "refused", "command": "rollover",
+                         "reason": "expérience rollover retenue jusqu'à la vérification de son design (LOT 3)"})
+            return 2
             from . import rollover
             from .evidence import EvidenceRegistry
             from .ticks import TickStore

@@ -224,3 +224,19 @@ Les services sont repartis le 30-11 à 05:50 UTC. À renouveler avant le 28-02-2
 - **Unité du pont :** `ExecStopPost` appelle désormais `/usr/sbin/runuser`, comme constaté en D-019.
 
 **Coûts :** ceux du nouveau serveur sont étiquetés REPRESENTATIF de cette société de financement (prop firm), qui n'est pas un courtier de dépôt.
+
+## D-021 - 30-11 - Test rollover retenu après vérification indépendante avant déploiement
+
+**Verdict du vérificateur (`audit/lot3/VERIFICATION.md`) :** déploiement à retenir. Défauts bloquants :
+- **D1 :** le déclencheur part encore sur des données partielles, car il compte des jours où qu'ils soient ;
+- **D2 :** une fiche peut rester sans test final si le processus s'arrête entre deux écritures ;
+- **D3 :** le rapport du test automatique est perdu ;
+- **D4 :** la fiche ne dit pas quel test décide, ni que le résultat du 16-11 a été vu avant ce plan.
+
+À fixer aussi avant d'ouvrir le jeu scellé : le décompte des jours (dimanches, annualisation), le quantile de Student pour la sélection et le dimanche du changement d'heure.
+
+**Choix :** le test est désactivé (`jobs.ROLLOVER_AUTO = False`) et la commande `astra rollover` refuse. Aucun accès scellé n'est consommé. Les corrections du socle de données (D-019) et la configuration du serveur (D-020) sont déployées sans lui.
+
+**Écarté :** lancer le test tel quel. Son accès scellé est unique et son résultat aurait été trompeur.
+
+**Suite :** troisième design du test, avec ces corrections écrites avant le code, puis une nouvelle vérification indépendante avant tout lancement.
