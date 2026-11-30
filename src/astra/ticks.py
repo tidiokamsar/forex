@@ -464,11 +464,16 @@ class TickStore:
         return {"symbol": symbol, "day": day, "rows": len(extra), "sha256": digest, "path": str(target),
                 "hours_rebuilt": len(hourly)}
 
-    def verify_seals(self) -> list[dict[str, Any]]:
-        """Replay: recompute each sealed day from its file and from the database, compare with the recorded hash."""
+    def sealed_symbols(self, day: str) -> list[str]:
+        with self._connect() as db:
+            return [r[0] for r in db.execute("SELECT symbol FROM tick_seals WHERE day = ? ORDER BY symbol", (day,))]
+
+    def verify_seals(self, day: str | None = None) -> list[dict[str, Any]]:
+        """Replay: recompute each sealed day (or one day) from its file and from the database, compare with the hash."""
 
         with self._connect() as db:
-            seals = db.execute("SELECT symbol, day, sha256, rows, path FROM tick_seals ORDER BY day, symbol").fetchall()
+            seals = db.execute("SELECT symbol, day, sha256, rows, path FROM tick_seals WHERE (? IS NULL OR day = ?) "
+                               "ORDER BY day, symbol", (day, day)).fetchall()
         out = []
         for symbol, day, digest, rows, path in seals:
             try:
