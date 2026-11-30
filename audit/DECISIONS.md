@@ -182,3 +182,29 @@ Les autres assertions ne changent pas.
 - la commande `astra learn demo-capital` recrée le compte d'un instrument avec la même stratégie et arrête l'ancien, dont l'historique est gardé. Elle est appliquée à XAUUSD et XAGUSD.
 
 **Inchangé :** la taille réelle de chaque ordre DEMO reste calculée par le pont sur les fonds propres réels, avec 0,1 % au stop et les limites du LOT 4.
+
+## D-018 - 30-11 - Jetons d'agent expirés : deux nouveaux jetons émis avec l'accord du propriétaire
+
+**Constat :** les jetons n° 1 (agent) et n° 4 (pont), valables 30 jours, ont expiré le 27-11 à 13:15 UTC et le 28-11 à 02:27 UTC. Les deux services se sont arrêtés.
+
+**Action (accord « Oui, nouveaux jetons ») :**
+- jeton n° 7 (`astra-agent`, portées read et lab) ;
+- jeton n° 8 (`astra-mt5-srv`, portées read et mt5) ;
+- valables 90 jours, jusqu'au 28-02-2027, et limités à 147.79.114.208 ;
+- valeurs écrites dans `/etc/astra/*.token` sans jamais être affichées.
+
+Les services sont repartis le 30-11 à 05:50 UTC. À renouveler avant le 28-02-2027 ; une alerte d'expiration est à prévoir au LOT 7.
+
+## D-019 - 30-11 - Reprise de l'analyse : constats avant corrections
+
+1. **Premier test du rollover invalide.** La fiche n° 1 n'a porté que sur 4 instruments sur 19 (AUDUSD, EURUSD, GBPUSD, USDJPY) : le worker l'a lancée le 16-11 à 10:42, rattrapage en cours. Son résultat (USDJPY seul, 39 positions, Sharpe 2,64) n'est pas interprétable. La fiche sera close en ABANDONNEE, ses exécutions conservées.
+2. **Puissance statistique.** 30 % de 138 jours de bourse donnent environ 41 jours scellés. L'écart-type d'un Sharpe annualisé sur 41 jours est d'environ 2,5 : sans aucun effet, « Sharpe > 1 » sort à peu près une fois sur trois. Sélectionner avec |t| ≥ 2 sur 76 essais (19 instruments × 4 heures) produit par hasard environ 3,5 heures « significatives ». Corrections pour la fiche v2, fixées avant de voir le résultat sur l'univers complet :
+   - seuil de Bonferroni sur 76 essais ;
+   - intervalle de confiance publié avec le Sharpe.
+   Six mois de données permettent d'écarter un effet mangé par les coûts, pas de prouver un gain.
+3. **Données horaires complètes.** 19 instruments, du 20-05 au 29-11, soit 3 310 heures par paire de devises.
+4. **Jour 29-11 scellé incomplet.** Le scellement est parti pendant le rattrapage, le 30-11 à 05:51 (AUDCAD : 1 212 ticks scellés contre 11 592 en base). La règle « une heure après la fin du jour » ne suffit pas quand le pont rattrape : il faut attendre que le flux ait dépassé la fin du jour.
+5. **Pause des métaux constatée.** Dernier tick à 20:59:59 UTC, premier à 23:00:02 UTC, soit de 23:00 à 01:00 à l'heure du serveur. Elle sera modélisée dans la détection des trous.
+6. **Trou de CHFJPY du 18-11, de 08:57 à 09:02 UTC.** EURJPY, USDJPY et USDCHF ont des ticks normaux sur ces minutes, et le journal du pont n'a ni erreur ni reconnexion. C'est donc un silence du flux du courtier pour CHFJPY seul, pas une panne de la chaîne.
+7. **Redémarrage du 26-11 à 06:20.** Ce sont les mises à jour automatiques du système (`apt-daily-upgrade`). L'unité du pont appelle `/usr/bin/runuser`, qui n'existe pas (c'est `/usr/sbin/runuser`) : `wineserver -k` n'a jamais tourné à l'arrêt.
+8. **Disque à 78 % (44 Go libres).** Les sauvegardes ASTRA tournent sur 14 copies. Le gros des autres usages est hors ASTRA, par exemple `/root/.gradle` (9,2 Go).
