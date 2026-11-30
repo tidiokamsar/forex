@@ -38,9 +38,10 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .marketdata import INSTRUMENTS
+from .mt5_servers import NON_REPRESENTATIVE as NON_REPRESENTATIVE_SERVERS
+from .mt5_servers import SERVER_ZONES
+from .mt5_servers import slug as _server_slug
 
-SERVER_ZONES = {"MetaQuotes-Demo": "Europe/Athens"}  # same as brokers.mt5_demo.SERVER_ZONES (checked by a test)
-NON_REPRESENTATIVE_SERVERS = frozenset({"MetaQuotes-Demo"})  # a platform vendor's demo server, not a broker
 MAX_HOUR_ROWS = 500
 MAX_TICKS_PER_POST = 800      # about 45 KB of JSON: under the proxy's 64 KB body limit
 TICK_DB_DAYS = 14             # PRESET: raw ticks kept in the database this long; sealed daily files are kept
@@ -162,11 +163,15 @@ class TickStore:
         self.archive = Path(archive_dir) if archive_dir else self.path.parent / "ticks-archive"
 
     @classmethod
-    def beside(cls, database: str | Path) -> TickStore:
-        """The tick database and archive next to the main database."""
+    def beside(cls, database: str | Path, server: str = "MetaQuotes-Demo") -> TickStore:
+        """The tick database and archive of ``server`` next to the main database (one store per server, never mixed;
+        MetaQuotes-Demo keeps the original file names)."""
 
         base = Path(database).parent
-        return cls(base / "ticks.sqlite3", base / "ticks-archive")
+        if server == "MetaQuotes-Demo":
+            return cls(base / "ticks.sqlite3", base / "ticks-archive")
+        name = _server_slug(server)
+        return cls(base / f"ticks-{name}.sqlite3", base / f"ticks-archive-{name}")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:

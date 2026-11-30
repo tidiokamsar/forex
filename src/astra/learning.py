@@ -557,7 +557,7 @@ DEMO_PAPER_CAPITAL = 100_000.0
 
 
 def rebase_demo_capital(store: LearningStore, lab: LabStore, candles: CandleStore, symbol: str, operator: str,
-                        reason: str, capital: float = DEMO_PAPER_CAPITAL) -> int:
+                        reason: str, capital: float = DEMO_PAPER_CAPITAL, source: str | None = None) -> int:
     """A person replaces the DEMO account of ``symbol`` by a new one with the same strategy and ``capital``. The old
     account is stopped (its history stays). Refused while the old account holds a position."""
 
@@ -574,7 +574,7 @@ def rebase_demo_capital(store: LearningStore, lab: LabStore, candles: CandleStor
     params = session["params"]
     begin = _now().replace(minute=0, second=0, microsecond=0)
     request = simulation_request({"name": session["name"], "symbols": [symbol], "timeframe": session["timeframe"],
-                                  "source": session["source"], "start": begin.isoformat(),
+                                  "source": source or session["source"], "start": begin.isoformat(),
                                   "strategy_params": params["strategy"],
                                   "risk": {**params["risk"], "initial_capital": float(capital)}}, candles)
     new = lab.create_session(request, f"cli:{operator}")
@@ -583,7 +583,8 @@ def rebase_demo_capital(store: LearningStore, lab: LabStore, candles: CandleStor
     store.set_demo_session(symbol, new, version)
     lab.set_session_status(old, "STOPPED", f"cli:{operator}")
     store.record_event(symbol, "CAPITAL_DEMO", {"operator": operator, "reason": reason, "old_session": old,
-                                                "new_session": new, "capital": float(capital)}, None)
+                                                "new_session": new, "capital": float(capital),
+                                                "source": source or session["source"]}, None)
     return new
 
 

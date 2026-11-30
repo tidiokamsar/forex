@@ -104,6 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
     report_daily.add_argument("--date", help="AAAA-MM-JJ (défaut : aujourd'hui, UTC)")
     ticks_cmd = commands.add_parser("ticks", help="Socle de données : ticks Bid/Ask bruts, trous, coûts, empreintes")
     ticks_actions = ticks_cmd.add_subparsers(dest="ticks_action", required=True)
+    ticks_cmd.add_argument("--server", default="MetaQuotes-Demo", help="serveur MT5 (un magasin de ticks par serveur)")
     ticks_actions.add_parser("status", help="Fraîcheur, horloge, rejets, compte (serveur, mode de marge)")
     gaps_cmd = ticks_actions.add_parser("gaps", help="Trous d'un jour UTC, étiquetés")
     gaps_cmd.add_argument("--day", required=True)
@@ -139,6 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     learn_capital.add_argument("--symbol", required=True)
     learn_capital.add_argument("--operator", required=True)
     learn_capital.add_argument("--reason", required=True)
+    learn_capital.add_argument("--source", help="bougies d'un autre serveur MT5 (ex. MT5_CITYTRADERSIMPERIUM_REAL)")
     learn_revoke = learn_actions.add_parser("revoke", help="Reprendre une paire au flux H1 DEMO : le flux quotidien reprend")
     learn_revoke.add_argument("--symbol", required=True)
     learn_revoke.add_argument("--operator", required=True)
@@ -469,7 +471,8 @@ def _learn(args: argparse.Namespace, config: AppConfig) -> int:
             store_h1.initialize()
             bars = CandleStore(config.database_path)
             bars.initialize()
-            new = learning.rebase_demo_capital(store_h1, lab, bars, args.symbol.upper(), args.operator, args.reason)
+            new = learning.rebase_demo_capital(store_h1, lab, bars, args.symbol.upper(), args.operator, args.reason,
+                                               source=args.source)
             _write_json({"symbol": args.symbol, "session_id": new, "capital": learning.DEMO_PAPER_CAPITAL})
             return 0
         if args.learn_action == "revoke":
@@ -631,16 +634,16 @@ def _run(args: argparse.Namespace) -> int:
             from . import ticks as tick_data
             from .marketdata import INSTRUMENTS
 
-            store = tick_data.TickStore.beside(config.database_path)
+            store = tick_data.TickStore.beside(config.database_path, args.server)
             store.initialize()
             now_ms = int(datetime.now(UTC).timestamp() * 1000)
             if args.ticks_action == "status":
-                _write_json(store.status(now_ms))
+                _write_json(store.status(now_ms, args.server))
             elif args.ticks_action == "gaps":
-                _write_json({s: store.gaps(s, args.day, now_ms=now_ms) for s in INSTRUMENTS})
+                _write_json({s: store.gaps(s, args.day, args.server, now_ms=now_ms) for s in INSTRUMENTS})
             elif args.ticks_action == "costs":
                 days = [d.strip() for d in args.days.split(",") if d.strip()]
-                _write_json({s: store.costs(s, days) for s in INSTRUMENTS})
+                _write_json({s: store.costs(s, days, args.server) for s in INSTRUMENTS})
             else:
                 _write_json(store.verify_seals())
             return 0

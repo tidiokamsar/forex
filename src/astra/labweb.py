@@ -33,6 +33,17 @@ def register_lab_routes(app: Flask, *, database: Path, import_dir: Path, require
     learn_store_h1 = learning.LearningStore(database, learning.H1_PROFILE)
     mt5_view = mt5view.Mt5View(database)
     tick_store = ticks.TickStore.beside(database)
+    tick_stores: dict[str, ticks.TickStore] = {"MetaQuotes-Demo": tick_store}
+
+    def store_for(payload: Any) -> ticks.TickStore:
+        server = payload.get("server") if isinstance(payload, dict) else None
+        if server not in ticks.SERVER_ZONES:
+            raise MarketDataError("serveur non vérifié")
+        if server not in tick_stores:
+            tick_stores[server] = ticks.TickStore.beside(database, server)
+            tick_stores[server].initialize()
+        return tick_stores[server]
+
     for store in (candles, lab, jobs, learn_store, learn_store_h1, mt5_view, tick_store):
         store.initialize()
 
@@ -386,8 +397,8 @@ def register_lab_routes(app: Flask, *, database: Path, import_dir: Path, require
             except mt5view.Mt5ViewError as exc:
                 raise MarketDataError(str(exc)) from exc
             # validated above: the server is a verified one and the items are a list
-            result.update(tick_store.record_specs(payload["server"], payload["items"], payload.get("account"),
-                                                  datetime.now(UTC)))
+            result.update(store_for(payload).record_specs(payload["server"], payload["items"], payload.get("account"),
+                                                          datetime.now(UTC)))
             return result
 
         return answer(produce)
@@ -400,7 +411,8 @@ def register_lab_routes(app: Flask, *, database: Path, import_dir: Path, require
 
         def produce() -> dict[str, Any]:
             try:
-                return tick_store.record(request.get_json(silent=True), int(datetime.now(UTC).timestamp() * 1000))
+                payload = request.get_json(silent=True)
+                return store_for(payload).record(payload, int(datetime.now(UTC).timestamp() * 1000))
             except ticks.TickError as exc:
                 raise MarketDataError(str(exc)) from exc
 
@@ -414,7 +426,8 @@ def register_lab_routes(app: Flask, *, database: Path, import_dir: Path, require
 
         def produce() -> dict[str, Any]:
             try:
-                return tick_store.record_hours(request.get_json(silent=True))
+                payload = request.get_json(silent=True)
+                return store_for(payload).record_hours(payload)
             except ticks.TickError as exc:
                 raise MarketDataError(str(exc)) from exc
 
@@ -423,7 +436,8 @@ def register_lab_routes(app: Flask, *, database: Path, import_dir: Path, require
     @app.get("/api/mt5/ticks/status")
     @require(WebRole.READ_ONLY)
     def mt5_ticks_status() -> Response:
-        return answer(lambda: tick_store.status(int(datetime.now(UTC).timestamp() * 1000)))
+        server = request.args.get("server") or "MetaQuotes-Demo"
+        return answer(lambda: store_for({"server": server}).status(int(datetime.now(UTC).timestamp() * 1000), server))
 
     @app.get("/api/mt5/instruments")
     @require(WebRole.READ_ONLY)

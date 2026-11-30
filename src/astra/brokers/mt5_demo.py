@@ -40,8 +40,10 @@ from ..marketdata import (
 from ..ticks import server_ms_to_utc_ms
 
 DEFAULT_TERMINAL = r"C:\Program Files\MetaTrader 5\terminal64.exe"
-SERVER_ZONES = {"MetaQuotes-Demo": "Europe/Athens"}  # server -> IANA zone with the same offsets and switch dates
-ALLOWED_SERVERS = frozenset(SERVER_ZONES)
+from ..mt5_servers import ALLOWED_SERVERS, SERVER_ZONES  # noqa: E402  (configuration: ASTRA_MT5_EXTRA_SERVERS)
+
+CLOCK_TOLERANCE_SECONDS = 900   # a fresh tick whose server time is this far from the configured zone: refused
+FRESH_TICK_SECONDS = 600        # an older tick (market closed) cannot tell the server clock: the check is skipped
 TIMEFRAMES = ("M5", "M15", "H1", "H4", "D1")
 MAX_BARS = 100_000
 
@@ -118,7 +120,35 @@ class Mt5DemoFeed:
                         "company": str(getattr(info, "company", "") or "")[:80],
                         "margin_mode": int(getattr(info, "margin_mode", -1)),  # 0 netting, 1 exchange, 2 hedging
                         "source": source_name(info.server)}
+        try:
+            self.account["clock_checked"] = self._check_clock()
+        except Mt5DemoError:
+            mt5.shutdown()
+            raise
         return self.account
+
+    def _check_clock(self) -> bool:
+        """The server clock of a fresh tick must match the configured zone (wrong zone = every time shifted)."""
+
+        now = datetime.now(UTC)
+        expected = ZoneInfo(SERVER_ZONES[self.account["server"]]).utcoffset(now.replace(tzinfo=None)).total_seconds()
+        for symbol in ("EURUSD", *INSTRUMENTS):
+            try:
+                if not self.mt5.symbol_select(symbol, True):
+                    continue
+                tick = self.mt5.symbol_info_tick(symbol)
+            except AttributeError:
+                return False
+            if tick is None or not getattr(tick, "time", 0):
+                continue
+            offset = int(tick.time) - now.timestamp()  # server clock minus UTC, for a tick that just arrived
+            if abs(offset - expected) <= CLOCK_TOLERANCE_SECONDS:
+                return True
+            if all(abs(offset - h * 3600) > FRESH_TICK_SECONDS for h in range(-14, 15)):
+                return False  # not a fresh tick in any whole-hour zone: the market is closed, nothing to measure
+            raise Mt5DemoError(f"horloge du serveur {self.account['server']} décalée de {offset / 3600:+.1f} h, fuseau "
+                               f"configuré {expected / 3600:+.1f} h : corriger ASTRA_MT5_EXTRA_SERVERS")
+        return False
 
     def refresh_account(self) -> dict[str, Any]:
         """The account figures as they are now (balance, equity and margins move with every price tick)."""

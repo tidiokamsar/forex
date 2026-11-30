@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from . import mt5accounting, riskmetrics
+from .mt5_servers import ALLOWED_SERVERS as SERVERS
 
-SERVERS = frozenset({"MetaQuotes-Demo"})  # same set as brokers.mt5_demo.ALLOWED_SERVERS (checked by a test)
 CANDLE_TIMEFRAMES = ("M5", "M15", "H1", "H4", "D1")
 MAX_CANDLES = 2000
 ASTRA_MAGIC = 20261028  # the magic number of ASTRA's orders (same value as brokers.mt5_demo_orders.MAGIC, tested)

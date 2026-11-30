@@ -208,3 +208,19 @@ Les services sont repartis le 30-11 à 05:50 UTC. À renouveler avant le 28-02-2
 6. **Trou de CHFJPY du 18-11, de 08:57 à 09:02 UTC.** EURJPY, USDJPY et USDCHF ont des ticks normaux sur ces minutes, et le journal du pont n'a ni erreur ni reconnexion. C'est donc un silence du flux du courtier pour CHFJPY seul, pas une panne de la chaîne.
 7. **Redémarrage du 26-11 à 06:20.** Ce sont les mises à jour automatiques du système (`apt-daily-upgrade`). L'unité du pont appelle `/usr/bin/runuser`, qui n'existe pas (c'est `/usr/sbin/runuser`) : `wineserver -k` n'a jamais tourné à l'arrêt.
 8. **Disque à 78 % (44 Go libres).** Les sauvegardes ASTRA tournent sur 14 copies. Le gros des autres usages est hors ASTRA, par exemple `/root/.gradle` (9,2 Go).
+
+## D-020 - 30-11 - Bascule vers le compte City Traders Imperium (demande du propriétaire)
+
+**Instruction :** « Oui, City Traders ». Compte MT5 2315498, serveur `citytradersimperium-real`.
+
+**Mots de passe :** les captures envoyées le 30-11 montraient deux mots de passe en clair. Je ne les ai pas utilisés et je ne les utiliserai pas. Le propriétaire saisit lui-même le mot de passe MT5 avec `astra-set-mt5-demo-password`, et s'est engagé à changer les deux mots de passe.
+
+**Changements :**
+- **Serveur autorisé par configuration :** `ASTRA_MT5_EXTRA_SERVERS="citytradersimperium-real=Europe/Athens"`, sans le coder en dur.
+- **Mode démo :** le compte doit toujours se déclarer DEMO. Un compte déclaré réel est refusé, et ce verrou n'est pas levé.
+- **Horloge :** à la connexion, l'heure d'un tick frais est comparée au fuseau configuré. Un écart de plus de 15 minutes est refusé ; si le marché est fermé, le contrôle est sauté et noté.
+- **Données séparées :** un magasin de ticks par serveur (`ticks-citytradersimperium-real.sqlite3`) et un dossier de travail du pont par compte (`/var/lib/astra-mt5/bridge-2315498`). Les données et l'état de MetaQuotes-Demo restent intacts.
+- **Bougies :** les comptes DEMO de simulation peuvent être repointés sur les bougies du nouveau serveur avec `astra learn demo-capital --source`.
+- **Unité du pont :** `ExecStopPost` appelle désormais `/usr/sbin/runuser`, comme constaté en D-019.
+
+**Coûts :** ceux du nouveau serveur sont étiquetés REPRESENTATIF de cette société de financement (prop firm), qui n'est pas un courtier de dépôt.
