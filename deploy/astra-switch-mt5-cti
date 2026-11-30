@@ -1,0 +1,26 @@
+#!/bin/bash
+# Switches the MT5 bridge to the City Traders Imperium DEMO account (2315498, citytradersimperium-real) in one step:
+# reads the account password from the keyboard (not echoed) into /etc/astra/mt5-demo.cred (root 0600), enables the
+# prepared drop-ins (zz-cti.conf) of the bridge and of the emergency watcher, and restarts both. The password is
+# never shown, logged or sent anywhere else. The bridge still refuses the account if it does not report DEMO.
+set -euo pipefail
+[ "$(id -u)" -eq 0 ] || { echo "Lancer en root"; exit 1; }
+read -r -s -p "Mot de passe du compte MT5 2315498 (invisible) : " password; echo
+[ "${#password}" -ge 5 ] && [ "${#password}" -le 64 ] || { echo "Mot de passe invalide (5 à 64 caractères)"; exit 2; }
+[[ "$password" != *$'\n'* ]] || { echo "Mot de passe invalide"; exit 2; }
+umask 077
+tmp=$(mktemp /etc/astra/.mt5-demo.XXXXXX)
+printf "%s" "$password" > "$tmp"
+unset password
+chown root:root "$tmp"; chmod 0600 "$tmp"
+cp -p /etc/astra/mt5-demo.cred "/etc/astra/mt5-demo.cred.metaquotes-$(date -u +%Y%m%dT%H%M%SZ)"
+mv "$tmp" /etc/astra/mt5-demo.cred
+for unit in astra-mt5-bridge astra-mt5-emergency; do
+  dir="/etc/systemd/system/$unit.service.d"
+  [ -f "$dir/zz-cti.conf.disabled" ] && mv "$dir/zz-cti.conf.disabled" "$dir/zz-cti.conf"
+done
+systemctl daemon-reload
+systemctl restart astra-mt5-bridge
+sleep 20
+systemctl restart astra-mt5-emergency
+echo "Pont basculé sur City Traders Imperium (compte 2315498). ASTRA vérifie maintenant la connexion ; rien n'est affiché du mot de passe."
