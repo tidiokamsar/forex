@@ -54,6 +54,8 @@ class SealTimingTests(StoreCase):
         self.assertEqual(added["rows"], 30)
         self.assertEqual(Path(early["path"]).read_bytes(), original)  # the original file is never rewritten
         self.assertEqual(len(gzip.decompress(Path(added["path"]).read_bytes()).splitlines()), 31)  # header + 30
+        self.assertEqual(self.store.sealed_symbols("2026-11-18"), ["EURUSD"])  # one query, no file read
+        self.assertEqual([c["day"] for c in self.store.verify_seals(day="2026-11-18")], ["2026-11-18"])
         check = next(c for c in self.store.verify_seals() if c["day"] == "2026-11-18")
         self.assertTrue(check["file_ok"])
         self.assertTrue(check["database_ok"])  # original + complement = the ticks in the database
