@@ -163,7 +163,8 @@ def uncertainty(metrics: dict[str, Any]) -> dict[str, Any]:
             "chance_above_1_without_edge": round(1 - statistics.NormalDist().cdf(SHARPE_MIN / null_se), 4)}
 
 
-def _sheet(rows: list[dict[str, Any]], label: str, t_min: float, tests: int, split_at: str | None) -> dict[str, Any]:
+def _sheet(rows: list[dict[str, Any]], label: str, t_min: float, tests: int, split_at: str | None,
+           prior_exposure: str = "aucune") -> dict[str, Any]:
     study, sealed = split(rows, split_at)
     if not sealed or not study:
         raise EvidenceError("historique trop court pour une période d'étude et une période scellée")
@@ -184,6 +185,8 @@ def _sheet(rows: list[dict[str, Any]], label: str, t_min: float, tests: int, spl
             "expected_result": "Sharpe net annualisé > 1 sur la période scellée, publié avec son intervalle à 95 %",
             "abandon_criterion": "Sharpe net annualisé <= 1 sur la période scellée : piste close",
             "abandon_rule": {"metric": "net_sharpe", "op": "<=", "threshold": SHARPE_MIN},
+            # what earlier runs already looked at inside this sheet's sealed period, written before the test
+            "prior_exposure": prior_exposure,
             "planned_variants": 1, "code_version": __version__, "data_sha256": sha_of(rows)}
 
 
@@ -208,13 +211,24 @@ def run_final(registry: EvidenceRegistry, hid: int, rows: list[dict[str, Any]], 
                                       sha_of(rows), _final_result(rows, sheet), now)
 
 
+def prior_exposure(registry: EvidenceRegistry) -> str:
+    """What the earlier rollover sheets already opened: written in the next sheet so that nobody reads its sealed
+    period as data never seen when part of it was."""
+
+    seen = [f"fiche n° {h['id']} ({h['sheet']['title']}, {h['status']}) a déjà ouvert la période "
+            f"{h['sheet']['sealed_test_period'][0][:10]} à {h['sheet']['sealed_test_period'][1][:10]} pour "
+            f"{', '.join(h['sheet']['universe'])}"
+            for h in registry.all() if str(h["sheet"].get("title", "")).startswith(TITLE) and h["final_accesses"]]
+    return " ; ".join(seen) if seen else "aucune"
+
+
 def run_experiment(registry: EvidenceRegistry, rows: list[dict[str, Any]], now: datetime,
                    label: str = "provisoire", split_at: str | None = None) -> dict[str, Any]:
     """Register the sheet, record the study (the positions chosen), open the sealed period once, give the verdict."""
 
     tests = len({r["symbol"] for r in rows}) * len(OFFSETS)
     t_min = bonferroni_z(tests)
-    sheet = _sheet(rows, label, t_min, tests, split_at)
+    sheet = _sheet(rows, label, t_min, tests, split_at, prior_exposure(registry))
     hid = registry.register(sheet, now)
     study, _ = split(rows, split_at)
     rule = choose(rows, set(study), t_min)
@@ -222,9 +236,16 @@ def run_experiment(registry: EvidenceRegistry, rows: list[dict[str, Any]], now: 
     registry.record_experiment(hid, "STUDY", params, sheet["data_sha256"],
                                {"rule": rule, "study_days": len(study), "tests": tests}, now)
     final = run_final(registry, hid, rows, now)
+    if not rule:
+        finding = "AUCUNE_HEURE_RETENUE"  # nothing passed the selection: nothing was traded, there is no effect to cost
+    elif final["abandon"]:
+        finding = "HEURES_RETENUES_PERDANTES_OU_INSUFFISANTES"
+    else:
+        finding = "HEURES_RETENUES_GAGNANTES"
     return {"hypothesis_id": hid, "final_run_id": final["run_id"], "rule": rule, "tests": tests, "t_min": round(t_min, 4),
             "metrics": final["result"]["metrics"], "uncertainty": final["result"]["uncertainty"],
-            "verdict": "PISTE_CLOSE" if final["abandon"] else "PISTE_OUVERTE",
+            "verdict": "PISTE_CLOSE" if final["abandon"] else "PISTE_OUVERTE", "finding": finding,
+            "conclusive": bool(final["result"]["uncertainty"]["conclusive"]), "prior_exposure": sheet["prior_exposure"],
             "provisional": len(_days(rows)) < SIX_MONTHS_DAYS,
             "study_period": sheet["study_period"], "sealed_period": sheet["sealed_test_period"],
             "costs": sheet["source"]}

@@ -303,10 +303,13 @@ class EvidenceRegistry:
             raise EvidenceError(f"exécution {run_id} inconnue")
         return str(row["result_sha256"])
 
-    def find(self, title: str) -> list[dict[str, Any]]:
+    def all(self) -> list[dict[str, Any]]:
         with self._connect() as db:
             rows = db.execute("SELECT id FROM ev_hypotheses ORDER BY id").fetchall()
-        return [h for h in (self.hypothesis(r["id"]) for r in rows) if h["sheet"].get("title") == title]
+        return [self.hypothesis(r["id"]) for r in rows]
+
+    def find(self, title: str) -> list[dict[str, Any]]:
+        return [h for h in self.all() if h["sheet"].get("title") == title]
 
     def replay(self, candles: Any, run_id: int) -> dict[str, Any]:
         with self._connect() as db:

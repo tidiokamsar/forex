@@ -314,6 +314,22 @@ class TickStore:
                 "SELECT t, bid, ask, flags FROM ticks WHERE symbol = ? AND t >= ? AND t < ? ORDER BY t, bid, ask",
                 (symbol, start, end))]
 
+    def day_rows(self, symbol: str, day: str) -> list[tuple[int, float, float, int]]:
+        """Every tick known for the day: the database (14 days) together with the sealed file and its complements,
+        so reports and rebuilt summaries never depend on what the retention already removed."""
+
+        rows = set(self.ticks(symbol, day))
+        with self._connect() as db:
+            paths = [r[0] for r in db.execute("SELECT path FROM tick_seals WHERE symbol = ? AND day = ?", (symbol, day))]
+            paths += [r[0] for r in db.execute("SELECT path FROM tick_seal_complements WHERE symbol = ? AND day = ? "
+                                               "ORDER BY n", (symbol, day))]
+        for path in paths:
+            try:
+                rows |= set(self._read_rows(path))
+            except OSError:
+                continue
+        return sorted(rows)
+
     def purge(self, now_ms: int, force: bool = False) -> int:
         """Ticks older than the retention leave the database (their sealed files stay). At most once an hour."""
 
@@ -436,10 +452,12 @@ class TickStore:
         temporary.replace(target)
         from .rollover import hourly_from_ticks
 
-        hourly = hourly_from_ticks(symbol, [(0, t, bid, ask, flags) for t, bid, ask, flags in self.ticks(symbol, day)])
         with self._connect() as db:
             db.execute("INSERT INTO tick_seal_complements VALUES (?,?,?,?,?,?,?)",
                        (symbol, day, number, digest, len(extra), str(target), (now or datetime.now(UTC)).isoformat()))
+        # files and database together: a partly purged day keeps every hour
+        hourly = hourly_from_ticks(symbol, [(0, t, bid, ask, flags) for t, bid, ask, flags in self.day_rows(symbol, day)])
+        with self._connect() as db:
             db.execute("DELETE FROM tick_hours WHERE symbol = ? AND hour LIKE ?", (symbol, f"{day}%"))
         for start in range(0, len(hourly), MAX_HOUR_ROWS):
             self.record_hours({"server": server, "rows": hourly[start:start + MAX_HOUR_ROWS]})
@@ -488,7 +506,7 @@ class TickStore:
         start, end = _day_bounds(day)
         if now_ms is not None:
             end = min(end, now_ms)
-        times = [start] + [t for t, _, _, _ in self.ticks(symbol, day)] + [end]
+        times = [start] + [t for t, _, _, _ in self.day_rows(symbol, day)] + [end]
         out = []
         for before, after in itertools.pairwise(times):
             if after - before <= GAP_SECONDS * 1000:
@@ -546,7 +564,7 @@ class TickStore:
         pip = INSTRUMENTS[symbol].pip
         by_hour: dict[int, list[float]] = {}
         for day in days:
-            for t, bid, ask, _ in self.ticks(symbol, day):
+            for t, bid, ask, _ in self.day_rows(symbol, day):
                 by_hour.setdefault(datetime.fromtimestamp(t / 1000, UTC).hour, []).append((ask - bid) / pip)
         table = {}
         for hour, values in sorted(by_hour.items()):

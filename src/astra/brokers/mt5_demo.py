@@ -22,7 +22,8 @@ from __future__ import annotations
 
 import csv
 import io
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from types import ModuleType
 from typing import Any
@@ -44,6 +45,7 @@ from ..mt5_servers import ALLOWED_SERVERS, SERVER_ZONES  # noqa: E402  (configur
 
 CLOCK_TOLERANCE_SECONDS = 900   # a fresh tick whose server time is this far from the configured zone: refused
 FRESH_TICK_SECONDS = 600        # an older tick (market closed) cannot tell the server clock: the check is skipped
+CLOCK_RECHECK_SECONDS = 2.0     # a tick that looks like another zone is read again: only a moving tick is live
 TIMEFRAMES = ("M5", "M15", "H1", "H4", "D1")
 MAX_BARS = 100_000
 
@@ -69,7 +71,8 @@ class Mt5DemoFeed:
     """Read-only access to one DEMO account of a running MT5 terminal."""
 
     def __init__(self, terminal_path: str = DEFAULT_TERMINAL, module: ModuleType | None = None,
-                 timeout_ms: int = 20_000, credentials: tuple[int, str, str] | None = None) -> None:
+                 timeout_ms: int = 20_000, credentials: tuple[int, str, str] | None = None,
+                 pause: Callable[[float], None] = time.sleep) -> None:
         """``credentials`` (login, password, server) signs the terminal in, for an unattended terminal (server);
         without it the terminal must already be signed in by the account holder."""
 
@@ -78,6 +81,7 @@ class Mt5DemoFeed:
         self.timeout_ms = timeout_ms
         self.account: dict[str, Any] | None = None
         self._depth = 0  # the terminal connection can be entered again by the code running inside it
+        self._pause = pause
         if credentials is not None and credentials[2] not in ALLOWED_SERVERS:
             raise Mt5DemoError(f"serveur {credentials[2]!r} non vérifié (autorisés : {', '.join(sorted(ALLOWED_SERVERS))})")
         self._credentials = credentials  # never logged nor returned
@@ -146,6 +150,19 @@ class Mt5DemoFeed:
                 return True
             if all(abs(offset - h * 3600) > FRESH_TICK_SECONDS for h in range(-14, 15)):
                 return False  # not a fresh tick in any whole-hour zone: the market is closed, nothing to measure
+            # A tick about k hours old looks exactly like a fresh tick of another zone (market closed for an hour,
+            # the Friday close). Only a tick whose time moves between two reads is live and can accuse the clock.
+            self._pause(CLOCK_RECHECK_SECONDS)
+            again = self.mt5.symbol_info_tick(symbol)
+
+            def stamp(t: Any) -> int:
+                return int(getattr(t, "time_msc", 0) or int(t.time) * 1000)
+
+            if again is None or stamp(again) <= stamp(tick):
+                return False
+            offset = int(again.time) - datetime.now(UTC).timestamp()
+            if abs(offset - expected) <= CLOCK_TOLERANCE_SECONDS:
+                return True
             raise Mt5DemoError(f"horloge du serveur {self.account['server']} décalée de {offset / 3600:+.1f} h, fuseau "
                                f"configuré {expected / 3600:+.1f} h : corriger ASTRA_MT5_EXTRA_SERVERS")
         return False
